@@ -1,4 +1,4 @@
-import { BackupPayload, Category, Transaction } from '../types/finance';
+import { BackupPayload, Category, DebtRecord, Transaction } from '../types/finance';
 import { sortTransactionsDesc } from './analytics';
 
 function escapeCsvCell(value: string | number): string {
@@ -30,7 +30,8 @@ export function exportTransactionsToCSV(
 
 export function createBackupPayload(
   transactions: Transaction[],
-  customCategories: Category[]
+  customCategories: Category[],
+  debts: DebtRecord[] = []
 ): BackupPayload {
   return {
     app: 'SakuHarian',
@@ -38,6 +39,7 @@ export function createBackupPayload(
     exportedAt: new Date().toISOString(),
     transactions,
     customCategories,
+    debts,
   };
 }
 
@@ -111,12 +113,46 @@ export function parseAndValidateBackup(rawText: string): BackupPayload {
     }
   }
 
+  const validDebts: DebtRecord[] = [];
+  if (Array.isArray(obj.debts)) {
+    for (const item of obj.debts) {
+      if (!item || typeof item !== 'object') continue;
+      const d = item as Record<string, unknown>;
+      if (
+        typeof d.id !== 'string' ||
+        (d.type !== 'receivable' && d.type !== 'payable') ||
+        typeof d.personName !== 'string' ||
+        typeof d.amount !== 'number' ||
+        !Number.isFinite(d.amount) ||
+        d.amount <= 0 ||
+        typeof d.date !== 'string' ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(d.date)
+      ) {
+        continue;
+      }
+
+      validDebts.push({
+        id: d.id,
+        type: d.type,
+        personName: d.personName.trim() || 'Tanpa Nama',
+        amount: Math.round(d.amount),
+        note: typeof d.note === 'string' ? d.note : '',
+        date: d.date,
+        status: d.status === 'paid' ? 'paid' : 'unpaid',
+        paidAt: typeof d.paidAt === 'number' ? d.paidAt : undefined,
+        createdAt: typeof d.createdAt === 'number' ? d.createdAt : Date.now(),
+        updatedAt: typeof d.updatedAt === 'number' ? d.updatedAt : Date.now(),
+      });
+    }
+  }
+
   return {
     app: 'SakuHarian',
     version: 1,
     exportedAt: typeof obj.exportedAt === 'string' ? obj.exportedAt : new Date().toISOString(),
     transactions: validTransactions,
     customCategories: validCustomCategories,
+    debts: validDebts,
   };
 }
 

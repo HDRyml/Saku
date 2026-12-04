@@ -1,13 +1,18 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { DEFAULT_CATEGORIES } from '../data/categories';
 import {
+  getAllDebts,
   getAllTransactions,
+  removeDebt,
   removeTransaction,
+  replaceAllDebts,
   replaceAllTransactions,
+  saveDebt,
   saveTransaction,
 } from '../storage/db';
-import { Transaction } from '../types/finance';
+import { DebtRecord, Transaction } from '../types/finance';
 import {
+  calculateDebtSummary,
   calculateSummary,
   filterTransactions,
   getCategoryBreakdown,
@@ -165,5 +170,77 @@ describe('IndexedDB storage layer', () => {
     all = await getAllTransactions();
     expect(all).toHaveLength(1);
     expect(all[0].id).toBe('tx-2');
+  });
+});
+
+const sampleDebts: DebtRecord[] = [
+  {
+    id: 'debt-1',
+    type: 'receivable',
+    personName: 'Budi',
+    amount: 150000,
+    note: 'Pinjam bayar makan',
+    date: '2026-12-04',
+    status: 'unpaid',
+    createdAt: 1000,
+    updatedAt: 1000,
+  },
+  {
+    id: 'debt-2',
+    type: 'payable',
+    personName: 'Ani',
+    amount: 50000,
+    note: 'Patungan bensin',
+    date: '2026-12-03',
+    status: 'unpaid',
+    createdAt: 2000,
+    updatedAt: 2000,
+  },
+  {
+    id: 'debt-3',
+    type: 'receivable',
+    personName: 'Riko',
+    amount: 100000,
+    note: 'Sudah transfer',
+    date: '2026-12-01',
+    status: 'paid',
+    paidAt: 3500,
+    createdAt: 3000,
+    updatedAt: 3500,
+  },
+];
+
+describe('debt & receivable helpers', () => {
+  beforeEach(async () => {
+    await replaceAllDebts([]);
+  });
+
+  it('summarizes unpaid receivables, unpaid payables, and counts', () => {
+    const summary = calculateDebtSummary(sampleDebts);
+    expect(summary.totalReceivableUnpaid).toBe(150000);
+    expect(summary.totalPayableUnpaid).toBe(50000);
+    expect(summary.unpaidCount).toBe(2);
+    expect(summary.paidCount).toBe(1);
+  });
+
+  it('includes debts in JSON backup export and restore', () => {
+    const payload = createBackupPayload(sampleTransactions, [], sampleDebts);
+    const restored = parseAndValidateBackup(JSON.stringify(payload));
+    expect(restored.debts).toHaveLength(3);
+    expect(restored.debts?.[0].personName).toBe('Budi');
+    expect(restored.debts?.[2].status).toBe('paid');
+  });
+
+  it('saves, reads, and deletes debts in IndexedDB', async () => {
+    await saveDebt(sampleDebts[0]);
+    await saveDebt(sampleDebts[1]);
+
+    let all = await getAllDebts();
+    expect(all).toHaveLength(2);
+
+    await removeDebt('debt-1');
+    all = await getAllDebts();
+    expect(all).toHaveLength(1);
+    expect(all[0].id).toBe('debt-2');
   });
 });

@@ -7,21 +7,27 @@ import {
   Settings,
   WifiOff,
 } from 'lucide-react';
-import { HistoryView } from './components/HistoryView';
+import { DebtModal } from './components/DebtModal';
+import { HistorySection, HistoryView } from './components/HistoryView';
 import { HomeView } from './components/HomeView';
 import { SettingsView } from './components/SettingsView';
 import { StatsView } from './components/StatsView';
 import { TransactionModal } from './components/TransactionModal';
 import { createDemoTransactions, DEFAULT_CATEGORIES } from './data/categories';
 import {
+  getAllDebts,
   getAllTransactions,
   getCustomCategories,
   loadSettings,
   removeCustomCategory,
+  removeDebt,
   removeTransaction,
+  replaceAllDebts,
   replaceAllTransactions,
   replaceCustomCategories,
   saveCustomCategory,
+  saveDebt,
+  saveDebtsBulk,
   saveSettings,
   saveTransaction,
   saveTransactionsBulk,
@@ -29,6 +35,9 @@ import {
 import {
   AppSettings,
   Category,
+  DebtRecord,
+  DebtStatus,
+  DebtType,
   ThemeMode,
   Transaction,
   TransactionType,
@@ -52,6 +61,7 @@ interface ToastState {
   id: number;
   message: string;
   undoTransaction?: Transaction;
+  undoDebt?: DebtRecord;
 }
 
 const TAB_TITLES: Record<TabKey, string> = {
@@ -70,7 +80,9 @@ function generateId(prefix = 'tx'): string {
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabKey>('home');
+  const [historySection, setHistorySection] = useState<HistorySection>('transactions');
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [debts, setDebts] = useState<DebtRecord[]>([]);
   const [customCategories, setCustomCategories] = useState<Category[]>([]);
   const [settings, setSettings] = useState<AppSettings>(() => loadSettings());
   const [loading, setLoading] = useState(true);
@@ -78,6 +90,10 @@ export const App: React.FC = () => {
   const [modalOpen, setModalOpen] = useState(false);
   const [modalDefaultType, setModalDefaultType] = useState<TransactionType>('expense');
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
+
+  const [debtModalOpen, setDebtModalOpen] = useState(false);
+  const [debtModalDefaultType, setDebtModalDefaultType] = useState<DebtType>('receivable');
+  const [editingDebt, setEditingDebt] = useState<DebtRecord | null>(null);
 
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -91,13 +107,22 @@ export const App: React.FC = () => {
     [customCategories]
   );
 
-  const showToast = useCallback((message: string, undoTransaction?: Transaction) => {
-    setToast({ id: Date.now(), message, undoTransaction });
-  }, []);
+  const showToast = useCallback(
+    (message: string, undo?: { transaction?: Transaction; debt?: DebtRecord }) => {
+      setToast({
+        id: Date.now(),
+        message,
+        undoTransaction: undo?.transaction,
+        undoDebt: undo?.debt,
+      });
+    },
+    []
+  );
 
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), toast.undoTransaction ? 4500 : 2800);
+    const hasUndo = Boolean(toast.undoTransaction || toast.undoDebt);
+    const timer = setTimeout(() => setToast(null), hasUndo ? 4500 : 2800);
     return () => clearTimeout(timer);
   }, [toast]);
 
@@ -106,13 +131,15 @@ export const App: React.FC = () => {
     let active = true;
     (async () => {
       try {
-        const [txs, customCats] = await Promise.all([
+        const [txs, customCats, storedDebts] = await Promise.all([
           getAllTransactions(),
           getCustomCategories(),
+          getAllDebts(),
         ]);
         if (!active) return;
         setTransactions(txs);
         setCustomCategories(customCats);
+        setDebts(storedDebts);
       } finally {
         if (active) setLoading(false);
       }
@@ -233,21 +260,115 @@ export const App: React.FC = () => {
       await removeTransaction(id);
       setTransactions((prev) => prev.filter((t) => t.id !== id));
       if (target) {
-        showToast('Catatan dihapus', target);
+        showToast('Catatan dihapus', { transaction: target });
       }
     },
     [transactions, showToast]
   );
 
+  const handleOpenNewDebt = useCallback((defaultType: DebtType = 'receivable') => {
+    setEditingDebt(null);
+    setDebtModalDefaultType(defaultType);
+    setDebtModalOpen(true);
+  }, []);
+
+  const handleOpenEditDebt = useCallback((debt: DebtRecord) => {
+    setEditingDebt(debt);
+    setDebtModalDefaultType(debt.type);
+    setDebtModalOpen(true);
+  }, []);
+
+  const handleSaveDebt = useCallback(
+    async (data: {
+      id?: string;
+      type: DebtType;
+      personName: string;
+      amount: number;
+      note: string;
+      date: string;
+      status: DebtStatus;
+    }) => {
+      const now = Date.now();
+      const existing = data.id ? debts.find((d) => d.id === data.id) : undefined;
+      const item: DebtRecord = {
+        id: data.id ?? generateId('debt'),
+        type: data.type,
+        personName: data.personName,
+        amount: data.amount,
+        note: data.note,
+        date: data.date,
+        status: data.status,
+        paidAt: data.status === 'paid' ? existing?.paidAt ?? now : undefined,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      };
+
+      await saveDebt(item);
+      setDebts((prev) => [...prev.filter((d) => d.id !== item.id), item]);
+      showToast(existing ? 'Catatan peminjaman diperbarui' : 'Catatan peminjaman tersimpan');
+    },
+    [debts, showToast]
+  );
+
+  const handleToggleDebtPaid = useCallback(
+    async (debt: DebtRecord) => {
+      const now = Date.now();
+      const nextStatus: DebtStatus = debt.status === 'paid' ? 'unpaid' : 'paid';
+      const updated: DebtRecord = {
+        ...debt,
+        status: nextStatus,
+        paidAt: nextStatus === 'paid' ? now : undefined,
+        updatedAt: now,
+      };
+      await saveDebt(updated);
+      setDebts((prev) => prev.map((d) => (d.id === updated.id ? updated : d)));
+      showToast(nextStatus === 'paid' ? 'Ditandai lunas' : 'Ditandai belum lunas');
+    },
+    [showToast]
+  );
+
+  const handleDeleteDebt = useCallback(
+    async (id: string) => {
+      const target = debts.find((d) => d.id === id);
+      await removeDebt(id);
+      setDebts((prev) => prev.filter((d) => d.id !== id));
+      if (target) {
+        showToast('Riwayat peminjaman dihapus', { debt: target });
+      }
+    },
+    [debts, showToast]
+  );
+
+  const handleClearPaidDebts = useCallback(async () => {
+    const remaining = debts.filter((d) => d.status !== 'paid');
+    const removedCount = debts.length - remaining.length;
+    await replaceAllDebts(remaining);
+    setDebts(remaining);
+    if (removedCount > 0) {
+      showToast(`${removedCount} catatan lunas dihapus`);
+    }
+  }, [debts, showToast]);
+
   const handleUndoDelete = useCallback(async () => {
-    if (!toast?.undoTransaction) return;
-    const restored = toast.undoTransaction;
-    await saveTransaction(restored);
-    setTransactions((prev) => {
-      if (prev.some((t) => t.id === restored.id)) return prev;
-      return [...prev, restored];
-    });
-    setToast(null);
+    if (toast?.undoTransaction) {
+      const restored = toast.undoTransaction;
+      await saveTransaction(restored);
+      setTransactions((prev) => {
+        if (prev.some((t) => t.id === restored.id)) return prev;
+        return [...prev, restored];
+      });
+      setToast(null);
+      return;
+    }
+    if (toast?.undoDebt) {
+      const restored = toast.undoDebt;
+      await saveDebt(restored);
+      setDebts((prev) => {
+        if (prev.some((d) => d.id === restored.id)) return prev;
+        return [...prev, restored];
+      });
+      setToast(null);
+    }
   }, [toast]);
 
   const handleLoadDemoData = useCallback(async () => {
@@ -297,29 +418,33 @@ export const App: React.FC = () => {
   }, [transactions, categories, showToast]);
 
   const handleExportJSON = useCallback(() => {
-    const payload = createBackupPayload(transactions, customCategories);
+    const payload = createBackupPayload(transactions, customCategories, debts);
     downloadTextFile(
       `sakuharian-backup-${formatDateInput()}.json`,
       JSON.stringify(payload, null, 2),
       'application/json'
     );
     showToast('Backup JSON berhasil diunduh');
-  }, [transactions, customCategories, showToast]);
+  }, [transactions, customCategories, debts, showToast]);
 
   const handleImportJSON = useCallback(
     async (file: File, mode: 'merge' | 'replace') => {
       try {
         const text = await file.text();
         const backup = parseAndValidateBackup(text);
+        const importedDebts = backup.debts ?? [];
 
         if (mode === 'replace') {
           await replaceAllTransactions(backup.transactions);
           await replaceCustomCategories(backup.customCategories);
+          await replaceAllDebts(importedDebts);
           setTransactions(backup.transactions);
           setCustomCategories(backup.customCategories);
+          setDebts(importedDebts);
           showToast(`Berhasil memulihkan ${backup.transactions.length} transaksi`);
         } else {
           await saveTransactionsBulk(backup.transactions);
+          await saveDebtsBulk(importedDebts);
           for (const cat of backup.customCategories) {
             await saveCustomCategory(cat);
           }
@@ -327,6 +452,12 @@ export const App: React.FC = () => {
           setTransactions((prev) => {
             const map = new Map(prev.map((t) => [t.id, t]));
             for (const item of backup.transactions) map.set(item.id, item);
+            return Array.from(map.values());
+          });
+
+          setDebts((prev) => {
+            const map = new Map(prev.map((d) => [d.id, d]));
+            for (const item of importedDebts) map.set(item.id, item);
             return Array.from(map.values());
           });
 
@@ -381,6 +512,7 @@ export const App: React.FC = () => {
               {activeTab === 'home' && (
                 <HomeView
                   transactions={transactions}
+                  debts={debts}
                   categories={categories}
                   hideBalance={settings.hideBalance}
                   onToggleHideBalance={() =>
@@ -388,7 +520,14 @@ export const App: React.FC = () => {
                   }
                   onQuickAdd={handleOpenNew}
                   onEditTransaction={handleOpenEdit}
-                  onSeeAllHistory={() => setActiveTab('history')}
+                  onSeeAllHistory={() => {
+                    setHistorySection('transactions');
+                    setActiveTab('history');
+                  }}
+                  onOpenDebts={() => {
+                    setHistorySection('debts');
+                    setActiveTab('history');
+                  }}
                   onLoadDemoData={handleLoadDemoData}
                 />
               )}
@@ -403,10 +542,18 @@ export const App: React.FC = () => {
 
               {activeTab === 'history' && (
                 <HistoryView
+                  activeSection={historySection}
+                  onChangeSection={setHistorySection}
                   transactions={transactions}
+                  debts={debts}
                   categories={categories}
                   hideBalance={settings.hideBalance}
                   onEditTransaction={handleOpenEdit}
+                  onAddDebt={handleOpenNewDebt}
+                  onEditDebt={handleOpenEditDebt}
+                  onToggleDebtPaid={handleToggleDebtPaid}
+                  onDeleteDebt={handleDeleteDebt}
+                  onClearPaidDebts={handleClearPaidDebts}
                 />
               )}
 
@@ -437,7 +584,7 @@ export const App: React.FC = () => {
         {toast && (
           <div className="toast-banner" role="status" aria-live="polite">
             <span>{toast.message}</span>
-            {toast.undoTransaction && (
+            {(toast.undoTransaction || toast.undoDebt) && (
               <button type="button" className="toast-undo" onClick={handleUndoDelete}>
                 Urungkan
               </button>
@@ -504,6 +651,16 @@ export const App: React.FC = () => {
           onClose={() => setModalOpen(false)}
           onSave={handleSaveTransaction}
           onDelete={handleDeleteTransaction}
+        />
+
+        {/* Debt / Receivable Bottom Sheet */}
+        <DebtModal
+          isOpen={debtModalOpen}
+          editingDebt={editingDebt}
+          defaultType={debtModalDefaultType}
+          onClose={() => setDebtModalOpen(false)}
+          onSave={handleSaveDebt}
+          onDelete={handleDeleteDebt}
         />
       </div>
     </div>

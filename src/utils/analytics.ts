@@ -1,5 +1,45 @@
-import { Category, PeriodFilter, Transaction, TransactionType } from '../types/finance';
+import {
+  Category,
+  DebtRecord,
+  PeriodFilter,
+  Transaction,
+  TransactionType,
+} from '../types/finance';
 import { formatDateInput, getMonthKey, parseLocalDate } from './format';
+
+export interface DebtSummary {
+  totalReceivableUnpaid: number;
+  totalPayableUnpaid: number;
+  unpaidCount: number;
+  paidCount: number;
+}
+
+export function calculateDebtSummary(debts: DebtRecord[]): DebtSummary {
+  let totalReceivableUnpaid = 0;
+  let totalPayableUnpaid = 0;
+  let unpaidCount = 0;
+  let paidCount = 0;
+
+  for (const item of debts) {
+    if (item.status === 'paid') {
+      paidCount += 1;
+      continue;
+    }
+    unpaidCount += 1;
+    if (item.type === 'receivable') {
+      totalReceivableUnpaid += item.amount;
+    } else {
+      totalPayableUnpaid += item.amount;
+    }
+  }
+
+  return {
+    totalReceivableUnpaid,
+    totalPayableUnpaid,
+    unpaidCount,
+    paidCount,
+  };
+}
 
 export interface FinancialSummary {
   balance: number;

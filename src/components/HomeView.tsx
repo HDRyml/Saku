@@ -5,33 +5,43 @@ import {
   ChevronRight,
   Eye,
   EyeOff,
+  HandCoins,
   Plus,
   Sparkles,
 } from 'lucide-react';
-import { Category, Transaction, TransactionType } from '../types/finance';
-import { calculateSummary, filterTransactions, sortTransactionsDesc } from '../utils/analytics';
+import { Category, DebtRecord, Transaction, TransactionType } from '../types/finance';
+import {
+  calculateDebtSummary,
+  calculateSummary,
+  filterTransactions,
+  sortTransactionsDesc,
+} from '../utils/analytics';
 import { formatMonthLabel, formatRupiah, getMonthKey, formatDateInput } from '../utils/format';
 import { TransactionList } from './TransactionList';
 
 interface HomeViewProps {
   transactions: Transaction[];
+  debts: DebtRecord[];
   categories: Category[];
   hideBalance: boolean;
   onToggleHideBalance: () => void;
   onQuickAdd: (defaultType: TransactionType) => void;
   onEditTransaction: (tx: Transaction) => void;
   onSeeAllHistory: () => void;
+  onOpenDebts: () => void;
   onLoadDemoData: () => void;
 }
 
 export const HomeView: React.FC<HomeViewProps> = ({
   transactions,
+  debts,
   categories,
   hideBalance,
   onToggleHideBalance,
   onQuickAdd,
   onEditTransaction,
   onSeeAllHistory,
+  onOpenDebts,
   onLoadDemoData,
 }) => {
   const todayStr = formatDateInput();
@@ -53,6 +63,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
     () => sortTransactionsDesc(transactions).slice(0, 12),
     [transactions]
   );
+
+  const debtSummary = useMemo(() => calculateDebtSummary(debts), [debts]);
 
   return (
     <div className="view-stack">
@@ -141,6 +153,34 @@ export const HomeView: React.FC<HomeViewProps> = ({
           )}
         </div>
       </section>
+
+      {/* Debt & Receivable Summary Card */}
+      <button type="button" className="card debt-home-card" onClick={onOpenDebts}>
+        <div className="debt-home-left">
+          <span className="debt-home-icon">
+            <HandCoins size={18} />
+          </span>
+          <div>
+            <span className="today-title">Hutang &amp; Piutang</span>
+            <span className="today-count">
+              {debtSummary.unpaidCount > 0
+                ? `${debtSummary.unpaidCount} belum lunas`
+                : 'Terpisah dari saldo kas'}
+            </span>
+          </div>
+        </div>
+        <div className="debt-home-right">
+          <div className="debt-home-nums">
+            <span className="text-income">
+              Piutang {formatRupiah(debtSummary.totalReceivableUnpaid, { compact: true, masked: hideBalance })}
+            </span>
+            <span className="text-expense">
+              Hutang {formatRupiah(debtSummary.totalPayableUnpaid, { compact: true, masked: hideBalance })}
+            </span>
+          </div>
+          <ChevronRight size={16} className="debt-home-chevron" />
+        </div>
+      </button>
 
       {/* Recent Transactions */}
       <section className="section-block">

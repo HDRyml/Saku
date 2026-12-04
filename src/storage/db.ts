@@ -1,13 +1,15 @@
-import { AppSettings, Category, Transaction } from '../types/finance';
+import { AppSettings, Category, DebtRecord, Transaction } from '../types/finance';
 
 const DB_NAME = 'sakuharian-db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_TRANSACTIONS = 'transactions';
 const STORE_CATEGORIES = 'categories';
+const STORE_DEBTS = 'debts';
 const STORE_META = 'meta';
 
 const FALLBACK_TX_KEY = 'sakuharian_transactions_v1';
 const FALLBACK_CAT_KEY = 'sakuharian_categories_v1';
+const FALLBACK_DEBT_KEY = 'sakuharian_debts_v1';
 const SETTINGS_KEY = 'sakuharian_settings_v1';
 
 const DEFAULT_SETTINGS: AppSettings = {
@@ -29,6 +31,9 @@ function openDB(): Promise<IDBDatabase> {
       }
       if (!db.objectStoreNames.contains(STORE_CATEGORIES)) {
         db.createObjectStore(STORE_CATEGORIES, { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains(STORE_DEBTS)) {
+        db.createObjectStore(STORE_DEBTS, { keyPath: 'id' });
       }
       if (!db.objectStoreNames.contains(STORE_META)) {
         db.createObjectStore(STORE_META);
@@ -195,6 +200,119 @@ export async function replaceAllTransactions(transactions: Transaction[]): Promi
     });
   } catch {
     writeLocalFallback(FALLBACK_TX_KEY, transactions);
+  }
+}
+
+export async function getAllDebts(): Promise<DebtRecord[]> {
+  if (!hasIndexedDB()) {
+    return readLocalFallback<DebtRecord[]>(FALLBACK_DEBT_KEY, []);
+  }
+  try {
+    const rows = await withStore<DebtRecord[]>(STORE_DEBTS, 'readonly', (store) =>
+      store.getAll()
+    );
+    return rows ?? [];
+  } catch {
+    return readLocalFallback<DebtRecord[]>(FALLBACK_DEBT_KEY, []);
+  }
+}
+
+export async function saveDebt(debt: DebtRecord): Promise<void> {
+  if (!hasIndexedDB()) {
+    const current = readLocalFallback<DebtRecord[]>(FALLBACK_DEBT_KEY, []);
+    const next = current.filter((d) => d.id !== debt.id);
+    next.push(debt);
+    writeLocalFallback(FALLBACK_DEBT_KEY, next);
+    return;
+  }
+  try {
+    await withStore(STORE_DEBTS, 'readwrite', (store) => store.put(debt));
+  } catch {
+    const current = readLocalFallback<DebtRecord[]>(FALLBACK_DEBT_KEY, []);
+    const next = current.filter((d) => d.id !== debt.id);
+    next.push(debt);
+    writeLocalFallback(FALLBACK_DEBT_KEY, next);
+  }
+}
+
+export async function saveDebtsBulk(debts: DebtRecord[]): Promise<void> {
+  if (!hasIndexedDB()) {
+    const current = readLocalFallback<DebtRecord[]>(FALLBACK_DEBT_KEY, []);
+    const map = new Map(current.map((d) => [d.id, d]));
+    for (const item of debts) map.set(item.id, item);
+    writeLocalFallback(FALLBACK_DEBT_KEY, Array.from(map.values()));
+    return;
+  }
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_DEBTS, 'readwrite');
+      const store = tx.objectStore(STORE_DEBTS);
+      for (const item of debts) {
+        store.put(item);
+      }
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    });
+  } catch {
+    const current = readLocalFallback<DebtRecord[]>(FALLBACK_DEBT_KEY, []);
+    const map = new Map(current.map((d) => [d.id, d]));
+    for (const item of debts) map.set(item.id, item);
+    writeLocalFallback(FALLBACK_DEBT_KEY, Array.from(map.values()));
+  }
+}
+
+export async function removeDebt(id: string): Promise<void> {
+  if (!hasIndexedDB()) {
+    const current = readLocalFallback<DebtRecord[]>(FALLBACK_DEBT_KEY, []);
+    writeLocalFallback(
+      FALLBACK_DEBT_KEY,
+      current.filter((d) => d.id !== id)
+    );
+    return;
+  }
+  try {
+    await withStore(STORE_DEBTS, 'readwrite', (store) => store.delete(id));
+  } catch {
+    const current = readLocalFallback<DebtRecord[]>(FALLBACK_DEBT_KEY, []);
+    writeLocalFallback(
+      FALLBACK_DEBT_KEY,
+      current.filter((d) => d.id !== id)
+    );
+  }
+}
+
+export async function replaceAllDebts(debts: DebtRecord[]): Promise<void> {
+  if (!hasIndexedDB()) {
+    writeLocalFallback(FALLBACK_DEBT_KEY, debts);
+    return;
+  }
+  try {
+    const db = await openDB();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_DEBTS, 'readwrite');
+      const store = tx.objectStore(STORE_DEBTS);
+      store.clear();
+      for (const item of debts) {
+        store.put(item);
+      }
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    });
+  } catch {
+    writeLocalFallback(FALLBACK_DEBT_KEY, debts);
   }
 }
 
